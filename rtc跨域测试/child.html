@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>子 frame 权限测试（child）</title>
+<style>
+  body { margin: 0; padding: 10px; font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: #1f2328; background: #fff; }
+  h3 { margin: 0 0 6px; font-size: 13px; }
+  .kv { font-family: Consolas, monospace; font-size: 12px; margin: 2px 0; word-break: break-all; }
+  .muted { color: #6b7280; }
+  .ok { color: #2e7d32; }
+  .bad { color: #c62828; }
+  .warn { color: #ef6c00; }
+  button { margin-top: 8px; border: 1px solid #d0d7de; background: #fff; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  #log { margin-top: 8px; font-family: Consolas, monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; color: #374151; }
+</style>
+</head>
+<body>
+<h3>子 frame 权限测试</h3>
+<div class="kv">origin: <span id="origin" class="muted">-</span></div>
+<div class="kv">top origin: <span id="topOrigin" class="muted">-</span></div>
+<div class="kv">case: <span id="caseName" class="muted">-</span></div>
+<div class="kv">permissions.query(camera): <span id="qCam" class="muted">-</span></div>
+<div class="kv">permissions.query(microphone): <span id="qMic" class="muted">-</span></div>
+<div class="kv">enumerateDevices: <span id="devices" class="muted">-</span></div>
+<div class="kv">getUserMedia: <span id="gum" class="muted">-</span></div>
+<button id="retry">重新请求 getUserMedia</button>
+<div id="log"></div>
+
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  var caseName = params.get('case') || 'unknown';
+  var auto = params.get('auto') !== '0';
+
+  function $(id) { return document.getElementById(id); }
+  function set(id, text, cls) {
+    var el = $(id);
+    el.textContent = text;
+    el.className = cls || 'muted';
+  }
+  function log(line) {
+    var t = new Date().toISOString().substr(11, 12);
+    $('log').textContent += '[' + t + '] ' + line + '\n';
+  }
+  function report(payload) {
+    try {
+      parent.postMessage(Object.assign({
+        source: 'pp-child',
+        case: caseName,
+        origin: location.origin
+      }, payload), '*');
+    } catch (e) { /* ignore */ }
+  }
+
+  $('origin').textContent = location.origin;
+  $('topOrigin').textContent = (function () {
+    try { return window.top.location.origin; } catch (e) { return '(cross-origin, 不可读)'; }
+  })();
+  $('caseName').textContent = caseName;
+
+  async function queryPermissions() {
+    var res = {};
+    for (var name of ['camera', 'microphone']) {
+      try {
+        var st = await navigator.permissions.query({ name: name });
+        res[name] = st.state;
+      } catch (e) {
+        res[name] = 'error:' + e.name;
+      }
+    }
+    set('qCam', res.camera, res.camera === 'granted' ? 'ok' : (res.camera === 'denied' ? 'bad' : 'warn'));
+    set('qMic', res.microphone, res.microphone === 'granted' ? 'ok' : (res.microphone === 'denied' ? 'bad' : 'warn'));
+    log('permissions.query: ' + JSON.stringify(res));
+    report({ type: 'query', camera: res.camera, microphone: res.microphone });
+  }
+
+  async function listDevices() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+      set('devices', 'mediaDevices 不可用（非安全上下文？）', 'bad');
+      report({ type: 'devices', error: 'mediaDevices unavailable' });
+      return;
+    }
+    try {
+      var list = await navigator.mediaDevices.enumerateDevices();
+      var summary = list.map(function (d) {
+        return d.kind + ':' + (d.label ? '「' + d.label + '」' : '(label 空)');
+      });
+      var labeled = list.filter(function (d) { return !!d.label; }).length;
+      set('devices', '共 ' + list.length + ' 个，带 label ' + labeled + ' 个', labeled > 0 ? 'ok' : 'warn');
+      log('enumerateDevices: ' + summary.join(' | '));
+      report({ type: 'devices', total: list.length, labeled: labeled, detail: summary });
+    } catch (e) {
+      set('devices', 'error:' + e.name, 'bad');
+      report({ type: 'devices', error: e.name + ': ' + e.message });
+    }
+  }
+
+  async function requestGUM() {
+    set('gum', '请求中…（如果弹出授权框，请观察是否弹出）', 'warn');
+    log('getUserMedia 开始');
+    report({ type: 'gum-start' });
+    var t0 = performance.now();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      var msg = 'navigator.mediaDevices.getUserMedia 不可用';
+      set('gum', msg, 'bad');
+      log(msg);
+      report({ type: 'gum-error', error: msg, elapsed: 0 });
+      return;
+    }
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      var elapsed = Math.round(performance.now() - t0);
+      var tracks = stream.getTracks().map(function (t) { return t.kind + ':' + t.label; });
+      set('gum', '成功（' + elapsed + 'ms）: ' + tracks.join(', '), 'ok');
+      log('getUserMedia 成功: ' + tracks.join(', '));
+      report({ type: 'gum-success', elapsed: elapsed, tracks: tracks });
+      stream.getTracks().forEach(function (t) { t.stop(); });
+    } catch (e) {
+      var elapsed2 = Math.round(performance.now() - t0);
+      set('gum', '失败（' + elapsed2 + 'ms）: ' + e.name + ' - ' + e.message, 'bad');
+      log('getUserMedia 失败: ' + e.name + ' - ' + e.message);
+      report({ type: 'gum-error', error: e.name + ': ' + e.message, elapsed: elapsed2 });
+    }
+  }
+
+  $('retry').addEventListener('click', function () { requestGUM(); });
+
+  (async function run() {
+    log('页面加载，case=' + caseName + '，auto=' + auto);
+    await queryPermissions();
+    await listDevices();
+    if (auto) {
+      // 稍作延迟，方便观察原生授权框出现的时机
+      setTimeout(requestGUM, 800);
+    }
+  })();
+})();
+</script>
+</body>
+</html>
