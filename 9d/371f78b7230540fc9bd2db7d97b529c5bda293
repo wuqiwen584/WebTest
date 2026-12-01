@@ -1,0 +1,14 @@
+rtc跨域测试/child.html
+  h_bc678c35dc33a2 1-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "5.30.11",
+  "base_commit_sha": "9d371f78b7230540fc9bd2db7d97b529c5bda293",
+  "prompts": {},
+  "humans": {
+    "h_bc678c35dc33a2": {
+      "author": "wuqiwen584"
+    }
+  }
+}
